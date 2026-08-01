@@ -11,8 +11,14 @@ interface AdTimeRange {
 interface PageConfig {
   autoSkip: boolean;
   ignoreVideoLessThan5Minutes: boolean;
-  ignoreVideoMoreThan30Minutes: boolean;
+  ignoreVideoMoreThanMinutes: number;
   usingBrowserAIModel: boolean;
+  upWhitelistIds: string[];
+}
+
+interface UpAuthorInfo {
+  id: string;
+  name: string;
 }
 
 let config: PageConfig | null = null;
@@ -24,6 +30,16 @@ window.postMessage({ type: 'BILIBILI_AD_SKIP_READY' }, '*');
 const webResponseCache: { [videoBvid: string]: object } = {};
 let currentVideoId: string | null = null;
 let latestIdentifyRequestId: string | null = null;
+let processedVideoId: string | null = null;
+let processingVideoId: string | null = null;
+let whitelistManualSkipButtonVideoId: string | null = null;
+let whitelistManualSkipButton: HTMLButtonElement | null = null;
+let whitelistManualSkipButtonObserver: MutationObserver | null = null;
+let whitelistManualSkipButtonTitleObserver: ResizeObserver | null = null;
+let whitelistManualSkipButtonTitleElement: HTMLHeadingElement | null = null;
+let whitelistManualSkipButtonPositionRaf: number | null = null;
+
+const whitelistManualSkipButtonAttribute = 'data-bilibili-ad-killer-whitelist-skip';
 
 window.addEventListener('message', (event) => {
   if (event.source !== window) {
@@ -60,9 +76,15 @@ window.addEventListener('message', (event) => {
     console.log('📺 ⚙️ ✔️ Safe config received via postMessage:', {
       autoSkip: config?.autoSkip,
       ignoreVideoLessThan5Minutes: config?.ignoreVideoLessThan5Minutes,
-      ignoreVideoMoreThan30Minutes: config?.ignoreVideoMoreThan30Minutes,
-      usingBrowserAIModel: config?.usingBrowserAIModel
+      ignoreVideoMoreThanMinutes: config?.ignoreVideoMoreThanMinutes,
+      usingBrowserAIModel: config?.usingBrowserAIModel,
+      upWhitelistIds: config?.upWhitelistIds,
     });
+
+    const videoId = getVideoIdFromCurrentPage();
+    if (videoId && webResponseCache[videoId]) {
+      void processPlayerResponse(webResponseCache[videoId], videoId);
+    }
     return;
   }
 
@@ -89,6 +111,257 @@ window.addEventListener('message', (event) => {
     initializeAdBar(adTimeRange.startTime, adTimeRange.endTime);
   }
 });
+
+function getUpAuthorInfoFromVideoJsonLd(): UpAuthorInfo | null {
+  const jsonLdScript = document.querySelector<HTMLScriptElement>(
+    'script[data-vmid="video-jsonld"][type="application/ld+json"]',
+  );
+  if (!jsonLdScript?.textContent) {
+    return null;
+  }
+
+  try {
+    const jsonLd = JSON.parse(jsonLdScript.textContent);
+    const metadataItems = Array.isArray(jsonLd) ? jsonLd : [jsonLd];
+
+    for (const metadata of metadataItems) {
+      if (!metadata || typeof metadata !== 'object') {
+        continue;
+      }
+
+      const author = (metadata as { author?: unknown }).author;
+      const authors = Array.isArray(author) ? author : [author];
+      for (const candidate of authors) {
+        if (!candidate || typeof candidate !== 'object') {
+          continue;
+        }
+
+        const authorInfo = candidate as { '@id'?: unknown; name?: unknown };
+        const authorUrl = typeof authorInfo['@id'] === 'string' ? authorInfo['@id'] : '';
+        const upIdMatch = authorUrl.match(/space\.bilibili\.com\/(\d+)(?:[/?#]|$)/i);
+        if (!upIdMatch) {
+          continue;
+        }
+
+        return {
+          id: upIdMatch[1],
+          name: typeof authorInfo.name === 'string' ? authorInfo.name : '',
+        };
+      }
+    }
+  } catch (error) {
+    console.warn('📺 ⚠️ Unable to parse video JSON-LD metadata:', error);
+  }
+
+  return null;
+}
+
+async function getUpAuthorInfo(videoId: string): Promise<UpAuthorInfo | null> {
+  const initialAuthorInfo = getUpAuthorInfoFromVideoJsonLd();
+  if (initialAuthorInfo || !config?.upWhitelistIds.length) {
+    return initialAuthorInfo;
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+    if (getVideoIdFromCurrentPage() !== videoId) {
+      return null;
+    }
+
+    const authorInfo = getUpAuthorInfoFromVideoJsonLd();
+    if (authorInfo) {
+      return authorInfo;
+    }
+  }
+
+  return null;
+}
+
+function scheduleWhitelistManualSkipButtonPosition(): void {
+  if (!whitelistManualSkipButton || whitelistManualSkipButtonPositionRaf !== null) {
+    return;
+  }
+
+  whitelistManualSkipButtonPositionRaf = window.requestAnimationFrame(() => {
+    whitelistManualSkipButtonPositionRaf = null;
+
+    const button = whitelistManualSkipButton;
+    if (!button || !document.body) {
+      return;
+    }
+
+    if (!document.body.contains(button)) {
+      document.body.appendChild(button);
+    }
+
+    const titleElement = document.querySelector<HTMLHeadingElement>(
+      '.video-info-title-inner > h1[data-title]',
+    );
+    if (!titleElement) {
+      button.style.display = 'none';
+      return;
+    }
+
+    if (whitelistManualSkipButtonTitleElement !== titleElement) {
+      whitelistManualSkipButtonTitleObserver?.disconnect();
+      whitelistManualSkipButtonTitleObserver = new ResizeObserver(
+        scheduleWhitelistManualSkipButtonPosition,
+      );
+      whitelistManualSkipButtonTitleObserver.observe(titleElement);
+      whitelistManualSkipButtonTitleElement = titleElement;
+    }
+
+    button.style.display = 'inline-flex';
+    const titleRect = titleElement.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
+    const left = Math.min(
+      titleRect.right + 8,
+      Math.max(12, window.innerWidth - buttonRect.width - 12),
+    );
+    const top = Math.max(
+      8,
+      Math.min(
+        titleRect.top + (titleRect.height - buttonRect.height) / 2,
+        window.innerHeight - buttonRect.height - 8,
+      ),
+    );
+
+    button.style.left = `${left}px`;
+    button.style.top = `${top}px`;
+  });
+}
+
+function handleWhitelistManualSkipButtonViewportChange(): void {
+  scheduleWhitelistManualSkipButtonPosition();
+}
+
+function removeWhitelistManualSkipButton(): void {
+  if (whitelistManualSkipButtonPositionRaf !== null) {
+    window.cancelAnimationFrame(whitelistManualSkipButtonPositionRaf);
+    whitelistManualSkipButtonPositionRaf = null;
+  }
+
+  whitelistManualSkipButtonObserver?.disconnect();
+  whitelistManualSkipButtonObserver = null;
+  whitelistManualSkipButtonTitleObserver?.disconnect();
+  whitelistManualSkipButtonTitleObserver = null;
+  whitelistManualSkipButtonTitleElement = null;
+  window.removeEventListener('resize', handleWhitelistManualSkipButtonViewportChange);
+  window.removeEventListener('scroll', handleWhitelistManualSkipButtonViewportChange, true);
+
+  whitelistManualSkipButton?.remove();
+  document.querySelectorAll(`[${whitelistManualSkipButtonAttribute}]`).forEach((element) => {
+    element.remove();
+  });
+  whitelistManualSkipButton = null;
+  whitelistManualSkipButtonVideoId = null;
+}
+
+function addWhitelistManualSkipButton(response: object, videoId: string, author: UpAuthorInfo): void {
+  removeWhitelistManualSkipButton();
+  if (!document.body) {
+    return;
+  }
+
+  whitelistManualSkipButtonVideoId = videoId;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute(whitelistManualSkipButtonAttribute, '');
+  button.textContent = '跳';
+  button.setAttribute('aria-label', '执行广告跳过');
+  button.title = `UP 主「${author.name || author.id}」在白名单中，点击后仍执行广告跳过`;
+  button.style.cssText = [
+    'position: fixed',
+    'display: none',
+    'align-items: center',
+    'justify-content: center',
+    'padding: 2px 8px',
+    'border: 1px solid #00aeec',
+    'border-radius: 4px',
+    'background: #fff',
+    'color: #00aeec',
+    'font-size: 13px',
+    'line-height: 20px',
+    'cursor: pointer',
+    'z-index: 1000',
+  ].join(';');
+  button.addEventListener('click', () => {
+    removeWhitelistManualSkipButton();
+    processedVideoId = null;
+    void processPlayerResponse(response, videoId, true);
+  });
+
+  whitelistManualSkipButton = button;
+  document.body.appendChild(button);
+  whitelistManualSkipButtonObserver = new MutationObserver(
+    scheduleWhitelistManualSkipButtonPosition,
+  );
+  whitelistManualSkipButtonObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
+  window.addEventListener('resize', handleWhitelistManualSkipButtonViewportChange);
+  window.addEventListener('scroll', handleWhitelistManualSkipButtonViewportChange, true);
+  scheduleWhitelistManualSkipButtonPosition();
+}
+
+async function processPlayerResponse(
+  response: object,
+  videoId: string,
+  ignoreWhitelist = false,
+): Promise<void> {
+  if (!config) {
+    console.log('📺 ⏳ Waiting for configuration before processing video');
+    return;
+  }
+
+  if (
+    !videoId
+    || videoId !== getVideoIdFromCurrentPage()
+    || (!ignoreWhitelist && (processedVideoId === videoId || processingVideoId === videoId))
+  ) {
+    return;
+  }
+
+  processingVideoId = videoId;
+  try {
+    // @ts-ignore
+    const videoDuration = window.__INITIAL_STATE__?.videoData?.duration;
+    if (config.ignoreVideoLessThan5Minutes && typeof videoDuration === 'number' && videoDuration <= 60 * 5) {
+      console.log(`📺 ✔️ Ignoring video processing: video duration (${videoDuration.toFixed(2)}s) is less than 5 minutes`);
+      return;
+    }
+
+    if (
+      config.ignoreVideoMoreThanMinutes > 0
+      && typeof videoDuration === 'number'
+      && videoDuration > 60 * config.ignoreVideoMoreThanMinutes
+    ) {
+      console.log(`📺 ✔️ Ignoring video processing: video duration (${videoDuration.toFixed(2)}s) is more than ${config.ignoreVideoMoreThanMinutes} minutes`);
+      return;
+    }
+
+    const author = await getUpAuthorInfo(videoId);
+    if (videoId !== getVideoIdFromCurrentPage()) {
+      return;
+    }
+
+    if (!ignoreWhitelist && author && config.upWhitelistIds.includes(author.id)) {
+      processedVideoId = videoId;
+      console.log(`📺 ✔️ Skipping automatic ad processing for whitelisted UP: ${author.name || author.id} (${author.id})`);
+      addWhitelistManualSkipButton(response, videoId, author);
+      return;
+    }
+
+    removeWhitelistManualSkipButton();
+    processedVideoId = videoId;
+    await requestAdIdentification(response, videoId);
+  } finally {
+    if (processingVideoId === videoId) {
+      processingVideoId = null;
+    }
+  }
+}
 
 async function requestAdIdentification(response: any, videoId: string): Promise<void> {
   if (!response.data?.name) {
@@ -177,24 +450,12 @@ async function requestAdIdentification(response: any, videoId: string): Promise<
             return;
           }
 
-          // @ts-ignore
-          const videoDuration = window.__INITIAL_STATE__.videoData.duration;
-          if (config?.ignoreVideoLessThan5Minutes && videoDuration !== null && videoDuration <= 60 * 5) {
-            console.log(`📺 ✔️ Ignoring video processing: video duration (${videoDuration.toFixed(2)}s) is less than 5 minutes`);
-            return;
-          }
-
-          if (config?.ignoreVideoMoreThan30Minutes && videoDuration !== null && videoDuration > 60 * 30) {
-            console.log(`📺 ✔️ Ignoring video processing: video duration (${videoDuration.toFixed(2)}s) is more than 30 minutes`);
-            return;
-          }
-
           if (!videoId) {
             console.error('📺 ❌ No video ID found');
             return;
           }
 
-          await requestAdIdentification(response, videoId);
+          await processPlayerResponse(response, videoId);
         } catch (error) {
           console.error('📺 ❌ Error processing player response:', error);
           removeAnimation();
@@ -222,10 +483,13 @@ function monitorUrlChanges() {
 
     cleanupAll();
     removeAnimation();
+    removeWhitelistManualSkipButton();
     currentVideoId = urlVideoId;
+    processedVideoId = null;
+    processingVideoId = null;
 
     if (webResponseCache[urlVideoId]) {
-      await requestAdIdentification(webResponseCache[urlVideoId], urlVideoId);
+      await processPlayerResponse(webResponseCache[urlVideoId], urlVideoId);
     }
   }, 300);
 }

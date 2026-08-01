@@ -35,8 +35,9 @@ interface IdentifyRequestMessageData {
 interface SafePageConfig {
   autoSkip: boolean;
   ignoreVideoLessThan5Minutes: boolean;
-  ignoreVideoMoreThan30Minutes: boolean;
+  ignoreVideoMoreThanMinutes: number;
   usingBrowserAIModel: boolean;
+  upWhitelistIds: string[];
 }
 
 let userConfig: UserConfig = DEFAULT_CONFIG;
@@ -73,6 +74,9 @@ function buildI18nMessages() {
     noApiKeyProvided: chrome.i18n.getMessage('noApiKeyProvided'),
     aiNotInitialized: chrome.i18n.getMessage('aiNotInitialized'),
     aiServiceFailed: chrome.i18n.getMessage('aiServiceFailed'),
+    aiServiceInvalidModel: chrome.i18n.getMessage('aiServiceInvalidModel'),
+    aiServiceModelNotFound: chrome.i18n.getMessage('aiServiceModelNotFound'),
+    aiServiceStructuredOutputUnsupported: chrome.i18n.getMessage('aiServiceStructuredOutputUnsupported'),
     aiServiceAuthFailed: chrome.i18n.getMessage('aiServiceAuthFailed'),
     aiServiceForbidden: chrome.i18n.getMessage('aiServiceForbidden'),
     aiServiceServerError: chrome.i18n.getMessage('aiServiceServerError'),
@@ -91,8 +95,9 @@ function buildSafePageConfig(config: UserConfig): SafePageConfig {
   return {
     autoSkip: config.autoSkip,
     ignoreVideoLessThan5Minutes: config.ignoreVideoLessThan5Minutes,
-    ignoreVideoMoreThan30Minutes: config.ignoreVideoMoreThan30Minutes,
+    ignoreVideoMoreThanMinutes: config.ignoreVideoMoreThanMinutes,
     usingBrowserAIModel: config.usingBrowserAIModel,
+    upWhitelistIds: config.upWhitelistIds,
   };
 }
 
@@ -175,9 +180,9 @@ async function getCachedAdTimeRange(videoId: string): Promise<AdTimeRange | unde
   };
 }
 
-function getOpenAIClient(config: UserConfig): OpenAIClient | null {
+function getOpenAICompatibleClient(config: UserConfig): OpenAIClient | null {
   const effectiveApiBaseUrl = getEffectiveApiBaseUrl(config.aiProvider, config.apiBaseUrl);
-  if (!isValidApiBaseUrl(effectiveApiBaseUrl, 'openai')) {
+  if (!isValidApiBaseUrl(effectiveApiBaseUrl, config.aiProvider)) {
     sendToastToPage(
       isOpenAIFullEndpointUrl(effectiveApiBaseUrl)
         ? chrome.i18n.getMessage('openAiEndpointPathNotSupported')
@@ -222,14 +227,14 @@ async function identifyAdTimeRange(data: IdentifyRequestMessageData): Promise<Ad
     return null;
   }
 
-  if (userConfig.aiProvider === 'openai') {
-    const openAIClient = getOpenAIClient(userConfig);
+  if (userConfig.aiProvider === 'openai' || userConfig.aiProvider === 'deepseek') {
+    const openAIClient = getOpenAICompatibleClient(userConfig);
     if (!openAIClient) {
       return null;
     }
 
     const result = await identifyAdTimeRangeByAIWithDiagnostics({
-      provider: 'openai',
+      provider: userConfig.aiProvider,
       openAIClient,
       subStr: data.subtitleStr,
       aiModel: userConfig.aiModel,
@@ -301,7 +306,10 @@ window.addEventListener('message', async (event) => {
 });
 
 (async () => {
-  const result = await chrome.storage.local.get(Object.keys(DEFAULT_CONFIG));
+  const result = await chrome.storage.local.get([
+    ...Object.keys(DEFAULT_CONFIG),
+    'ignoreVideoMoreThan30Minutes',
+  ]);
   userConfig = normalizeUserConfig(result);
 
   console.log('📺 ✔️ Content script - Config retrieved:', {
@@ -311,8 +319,9 @@ window.addEventListener('message', async (event) => {
     aiModel: userConfig.aiModel,
     autoSkip: userConfig.autoSkip,
     ignoreVideoLessThan5Minutes: userConfig.ignoreVideoLessThan5Minutes,
-    ignoreVideoMoreThan30Minutes: userConfig.ignoreVideoMoreThan30Minutes,
+    ignoreVideoMoreThanMinutes: userConfig.ignoreVideoMoreThanMinutes,
     usingBrowserAIModel: userConfig.usingBrowserAIModel,
+    upWhitelistIds: userConfig.upWhitelistIds,
   });
 
   await cleanOldCache();

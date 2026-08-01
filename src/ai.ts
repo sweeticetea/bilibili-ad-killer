@@ -3,21 +3,31 @@ import {
     AIServiceRequestError,
     classifyAIServiceError,
     createAIServiceHttpError,
+    shouldRetryWithoutStructuredOutput,
+    shouldRetryGeminiWithoutStructuredOutput,
 } from './ai-service-error';
-import { buildOpenAIResponsesUrl } from './config';
+import { buildOpenAIChatCompletionsUrl, buildOpenAIResponsesUrl } from './config';
 
 export type AdTimeRange = {
     startTime: number;
     endTime: number;
 } | null;
 
-const geminiResponseSchema = {
-    type: 'OBJECT',
+const geminiAdTimeRangeObjectSchema = {
+    type: 'object',
     properties: {
-        startTime: { type: 'number', nullable: false },
-        endTime: { type: 'number', nullable: false },
+        startTime: { type: 'number' },
+        endTime: { type: 'number' },
     },
     required: ['startTime', 'endTime'],
+    additionalProperties: false,
+};
+
+export const geminiStructuredResponseSchema = {
+    oneOf: [
+        geminiAdTimeRangeObjectSchema,
+        { type: 'null' },
+    ],
 };
 
 const openAIResponseSchema = {
@@ -50,13 +60,19 @@ export interface OpenAIIdentifyAdTimeRangeOptions extends PromptContextOptions {
     openAIClient: OpenAIClient;
 }
 
+export interface DeepSeekIdentifyAdTimeRangeOptions extends PromptContextOptions {
+    openAIClient: OpenAIClient;
+}
+
 export type IdentifyAdTimeRangeOptions =
     | ({ provider: 'gemini' } & GeminiIdentifyAdTimeRangeOptions)
-    | ({ provider: 'openai' } & OpenAIIdentifyAdTimeRangeOptions);
+    | ({ provider: 'openai' } & OpenAIIdentifyAdTimeRangeOptions)
+    | ({ provider: 'deepseek' } & DeepSeekIdentifyAdTimeRangeOptions);
 
 export type CheckAIConnectivityOptions =
     | { provider: 'gemini'; geminiClient: GoogleGenAI; aiModel: string }
-    | { provider: 'openai'; openAIClient: OpenAIClient; aiModel: string };
+    | { provider: 'openai'; openAIClient: OpenAIClient; aiModel: string }
+    | { provider: 'deepseek'; openAIClient: OpenAIClient; aiModel: string };
 
 export interface IdentifyAdTimeRangeDiagnostics {
     adTimeRange: AdTimeRange;
@@ -154,6 +170,49 @@ function logAIServiceError(error: unknown, context: string): AIServiceRequestErr
     return aiError;
 }
 
+function buildGeminiRequestConfig(useStructuredOutput: boolean, timeoutMs: number): {
+    httpOptions: {
+        timeout: number;
+    };
+    responseMimeType?: string;
+    responseJsonSchema?: unknown;
+} {
+    const config: {
+        httpOptions: {
+            timeout: number;
+        };
+        responseMimeType?: string;
+        responseJsonSchema?: unknown;
+    } = {
+        httpOptions: {
+            timeout: timeoutMs,
+        },
+    };
+
+    if (useStructuredOutput) {
+        config.responseMimeType = 'application/json';
+        config.responseJsonSchema = geminiStructuredResponseSchema;
+    }
+
+    return config;
+}
+
+async function requestGeminiResponse(
+    geminiClient: GoogleGenAI,
+    aiModel: string,
+    prompt: string,
+    useStructuredOutput: boolean,
+    timeoutMs: number,
+): Promise<string | undefined> {
+    const response = await geminiClient.models.generateContent({
+        model: aiModel,
+        config: buildGeminiRequestConfig(useStructuredOutput, timeoutMs),
+        contents: prompt,
+    });
+
+    return response.text;
+}
+
 export function extractOpenAIResponseText(responseJson: unknown): string | null {
     if (!responseJson || typeof responseJson !== 'object') {
         return null;
@@ -194,6 +253,45 @@ export function extractOpenAIResponseText(responseJson: unknown): string | null 
 
             return [];
         });
+    });
+
+    return textFragments.length ? textFragments.join('\n').trim() : null;
+}
+
+export function extractChatCompletionsResponseText(responseJson: unknown): string | null {
+    if (!responseJson || typeof responseJson !== 'object') {
+        return null;
+    }
+
+    const responsePayload = responseJson as {
+        choices?: Array<{
+            message?: {
+                content?: unknown;
+            };
+        }>;
+    };
+    const content = responsePayload.choices?.[0]?.message?.content;
+
+    if (typeof content === 'string' && content.trim()) {
+        return content.trim();
+    }
+
+    if (!Array.isArray(content)) {
+        return null;
+    }
+
+    const textFragments = content.flatMap((item) => {
+        if (!item || typeof item !== 'object') {
+            return [];
+        }
+
+        const text = (item as { text?: unknown }).text;
+        if (typeof text === 'string' && text.trim()) {
+            return [text.trim()];
+        }
+
+        const nestedText = (item as { text?: { value?: unknown } }).text?.value;
+        return typeof nestedText === 'string' && nestedText.trim() ? [nestedText.trim()] : [];
     });
 
     return textFragments.length ? textFragments.join('\n').trim() : null;
@@ -276,6 +374,86 @@ async function requestOpenAIResponse(
     }
 }
 
+async function requestDeepSeekChatCompletion(
+    openAIClient: OpenAIClient,
+    aiModel: string,
+    prompt: string,
+    useStructuredOutput: boolean,
+    timeoutMs: number,
+): Promise<string | null> {
+    const targetUrl = buildOpenAIChatCompletionsUrl(openAIClient.apiBaseUrl);
+    const payload: Record<string, unknown> = {
+        model: aiModel,
+        messages: [
+            {
+                role: 'system',
+                content: '你的任务是识别视频中的广告内容，并返回广告的起止时间。只输出 JSON；没有广告时，返回 {"startTime": null, "endTime": null}。',
+            },
+            {
+                role: 'user',
+                content: useStructuredOutput
+                    ? `${prompt}\n\n注意：当前接口要求 JSON 对象。没有广告时，请返回 {"startTime": null, "endTime": null}。`
+                    : prompt,
+            },
+        ],
+    };
+
+    if (useStructuredOutput) {
+        payload.response_format = { type: 'json_object' };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        console.log('📺 🤖 🌐 Sending DeepSeek Chat Completions API request', {
+            targetUrl,
+            aiModel,
+            useStructuredOutput,
+            hasAuthorization: Boolean(openAIClient.apiKey),
+            authorizationScheme: openAIClient.apiKey ? 'Bearer' : 'none',
+        });
+
+        const response = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${openAIClient.apiKey}`,
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+        });
+
+        if (!response.ok) {
+            const responseText = await response.text();
+            console.error(
+                `📺 🤖 ❌ DeepSeek Chat Completions API returned non-2xx response\n${JSON.stringify({
+                    targetUrl,
+                    status: response.status,
+                    responseText,
+                }, null, 2)}`
+            );
+            throw createAIServiceHttpError(response.status, responseText, targetUrl);
+        }
+
+        const responseJson = await response.json();
+        const content = extractChatCompletionsResponseText(responseJson);
+        if (content) {
+            return content;
+        }
+
+        throw new AIServiceRequestError('DeepSeek Chat Completions API 返回空响应内容', {
+            kind: 'unknown',
+            targetUrl,
+            responseText: JSON.stringify(responseJson),
+        });
+    } catch (error) {
+        throw classifyAIServiceError(error, { targetUrl });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
 export async function identifyAdTimeRangeByBrowserAI(options: PromptContextOptions): Promise<AdTimeRange | undefined> {
     if (!window.LanguageModel || !window.LanguageModel.create) {
         console.error('📺 🤖 ❌ Browser AI not initialized yet, cannot identify ads');
@@ -306,22 +484,25 @@ export async function identifyAdTimeRangeByBrowserAI(options: PromptContextOptio
 
 export async function checkGeminiConnectivity(geminiClient: GoogleGenAI, aiModel: string): Promise<string | undefined> {
     try {
-        const response = await geminiClient.models.generateContent({
-            model: aiModel,
-            config: {
-                responseJsonSchema: {
-                    type: 'boolean',
-                },
-                responseMimeType: 'application/json',
-                httpOptions: {
-                    timeout: 1000 * 15,
-                }
-            },
-            contents: 'Hi'
-        });
-        return response.text;
+        return await requestGeminiResponse(geminiClient, aiModel, '请只返回 true', true, 1000 * 15);
     } catch (err) {
-        throw logAIServiceError(err, 'Gemini 连通性检查失败');
+        const aiError = classifyAIServiceError(err);
+        if (shouldRetryGeminiWithoutStructuredOutput(aiError)) {
+            console.warn('📺 🤖 Structured Gemini connectivity check failed, fallback to plain JSON prompt', {
+                kind: aiError.kind,
+                status: aiError.status,
+                message: aiError.message,
+                responseText: aiError.responseText,
+            });
+
+            try {
+                return await requestGeminiResponse(geminiClient, aiModel, '请只返回 true', false, 1000 * 15);
+            } catch (fallbackError) {
+                throw logAIServiceError(fallbackError, 'Gemini 连通性检查失败');
+            }
+        }
+
+        throw logAIServiceError(aiError, 'Gemini 连通性检查失败');
     }
 }
 
@@ -339,9 +520,27 @@ export async function checkOpenAIConnectivity(openAIClient: OpenAIClient, aiMode
     }
 }
 
+export async function checkDeepSeekConnectivity(openAIClient: OpenAIClient, aiModel: string): Promise<string | undefined> {
+    try {
+        return await requestDeepSeekChatCompletion(
+            openAIClient,
+            aiModel,
+            '请只返回 {"ok": true}',
+            false,
+            1000 * 15,
+        ) || undefined;
+    } catch (err) {
+        throw logAIServiceError(err, 'DeepSeek 连通性检查失败');
+    }
+}
+
 export async function checkAIConnectivity(options: CheckAIConnectivityOptions): Promise<string | undefined> {
     if (options.provider === 'openai') {
         return checkOpenAIConnectivity(options.openAIClient, options.aiModel);
+    }
+
+    if (options.provider === 'deepseek') {
+        return checkDeepSeekConnectivity(options.openAIClient, options.aiModel);
     }
 
     return checkGeminiConnectivity(options.geminiClient, options.aiModel);
@@ -361,21 +560,29 @@ export async function identifyAdTimeRangeByGeminiAIWithDiagnostics(
     }
 
     try {
-        const response = await geminiClient.models.generateContent({
-            model: aiModel,
-            config: {
-                responseJsonSchema: geminiResponseSchema,
-                responseMimeType: 'application/json',
-                httpOptions: {
-                    timeout: 1000 * 60,
-                }
-            },
-            contents: buildAdIdentifyPrompt(options),
-        });
+        const prompt = buildAdIdentifyPrompt(options);
+        let responseText: string | undefined;
 
-        console.log('📺 🤖 AI response text', response.text);
+        try {
+            responseText = await requestGeminiResponse(geminiClient, aiModel, prompt, true, 1000 * 60);
+        } catch (err) {
+            const aiError = classifyAIServiceError(err);
+            if (!shouldRetryGeminiWithoutStructuredOutput(aiError)) {
+                throw aiError;
+            }
 
-        const targetAdTimeRange = parseAdTimeRangeResponse(response.text);
+            console.warn('📺 🤖 Structured Gemini response failed, fallback to plain JSON prompt', {
+                kind: aiError.kind,
+                status: aiError.status,
+                message: aiError.message,
+                responseText: aiError.responseText,
+            });
+            responseText = await requestGeminiResponse(geminiClient, aiModel, prompt, false, 1000 * 60);
+        }
+
+        console.log('📺 🤖 AI response text', responseText);
+
+        const targetAdTimeRange = parseAdTimeRangeResponse(responseText);
         if (!targetAdTimeRange) {
             console.log('📺 🤖 No ad found');
             return {
@@ -453,11 +660,90 @@ export async function identifyAdTimeRangeByOpenAI(
     return result.adTimeRange;
 }
 
+export async function identifyAdTimeRangeByDeepSeekAIWithDiagnostics(
+    options: DeepSeekIdentifyAdTimeRangeOptions,
+): Promise<IdentifyAdTimeRangeDiagnostics> {
+    const { openAIClient, aiModel } = options;
+
+    if (!openAIClient?.apiKey || !aiModel) {
+        console.error('📺 🤖 ❌ AI not initialized yet, cannot identify ads');
+        return {
+            adTimeRange: null,
+            error: 'not_initialized',
+        };
+    }
+
+    const prompt = buildAdIdentifyPrompt(options);
+
+    try {
+        let responseText: string | null;
+
+        try {
+            responseText = await requestDeepSeekChatCompletion(
+                openAIClient,
+                aiModel,
+                prompt,
+                true,
+                1000 * 60,
+            );
+        } catch (err) {
+            const aiError = classifyAIServiceError(err);
+            if (!shouldRetryWithoutStructuredOutput(aiError)) {
+                throw aiError;
+            }
+
+            console.warn('📺 🤖 DeepSeek JSON mode request failed, fallback to plain JSON prompt', {
+                kind: aiError.kind,
+                status: aiError.status,
+                message: aiError.message,
+                responseText: aiError.responseText,
+            });
+            responseText = await requestDeepSeekChatCompletion(
+                openAIClient,
+                aiModel,
+                prompt,
+                false,
+                1000 * 60,
+            );
+        }
+
+        console.log('📺 🤖 AI response text', responseText);
+
+        const targetAdTimeRange = parseAdTimeRangeResponse(responseText);
+        if (!targetAdTimeRange) {
+            console.log('📺 🤖 No ad found');
+            return {
+                adTimeRange: null,
+            };
+        }
+
+        return {
+            adTimeRange: targetAdTimeRange,
+        };
+    } catch (err) {
+        return {
+            adTimeRange: null,
+            error: logAIServiceError(err, 'DeepSeek 广告识别请求失败'),
+        };
+    }
+}
+
+export async function identifyAdTimeRangeByDeepSeekAI(
+    options: DeepSeekIdentifyAdTimeRangeOptions,
+): Promise<AdTimeRange | undefined> {
+    const result = await identifyAdTimeRangeByDeepSeekAIWithDiagnostics(options);
+    return result.adTimeRange;
+}
+
 export async function identifyAdTimeRangeByAIWithDiagnostics(
     options: IdentifyAdTimeRangeOptions,
 ): Promise<IdentifyAdTimeRangeDiagnostics> {
     if (options.provider === 'openai') {
         return identifyAdTimeRangeByOpenAIWithDiagnostics(options);
+    }
+
+    if (options.provider === 'deepseek') {
+        return identifyAdTimeRangeByDeepSeekAIWithDiagnostics(options);
     }
 
     return identifyAdTimeRangeByGeminiAIWithDiagnostics(options);

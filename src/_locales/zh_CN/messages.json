@@ -10,6 +10,45 @@
   "configTab": {
     "message": "配置"
   },
+  "whitelistTab": {
+    "message": "白名单"
+  },
+  "whitelistDescription": {
+    "message": "白名单中的 UP 主视频默认不会自动识别或跳过广告；可点击视频标题后的“跳”按钮临时执行。"
+  },
+  "upId": {
+    "message": "UP 主 ID"
+  },
+  "enterUpId": {
+    "message": "请输入 UP 主 ID"
+  },
+  "add": {
+    "message": "添加"
+  },
+  "remove": {
+    "message": "移除"
+  },
+  "emptyWhitelist": {
+    "message": "尚未添加白名单 UP 主"
+  },
+  "whitelistAll": {
+    "message": "全部"
+  },
+  "whitelistModalTitle": {
+    "message": "白名单 UP 主"
+  },
+  "loading": {
+    "message": "正在获取名称…"
+  },
+  "upNameLoadFailed": {
+    "message": "名称获取失败"
+  },
+  "openSpace": {
+    "message": "主页"
+  },
+  "invalidUpId": {
+    "message": "UP 主 ID 必须是纯数字"
+  },
   "basicConfig": {
     "message": "基本配置"
   },
@@ -30,6 +69,12 @@
   },
   "ignoreVideoMoreThan30Minutes": {
     "message": "忽略超过30分钟的视频"
+  },
+  "ignoreVideoMoreThanMinutes": {
+    "message": "忽略超过指定时长的视频（分钟）"
+  },
+  "ignoreVideoMoreThanMinutesDescription": {
+    "message": "填 0 或留空表示不限制视频时长"
   },
   "modelDownloadProgress": {
     "message": "模型下载进度"
@@ -76,6 +121,12 @@
   "openAiApiBaseUrlHint": {
     "message": "这里填写 OpenAI Responses API 的基础地址，留空则使用官方地址。支持 http:// 和 https://，例如 https://api.openai.com/v1 或 https://your-proxy.example.com/v1；不要填写完整 /responses 接口地址。"
   },
+  "enterDeepSeekApiBaseUrl": {
+    "message": "请输入 DeepSeek 基础地址"
+  },
+  "deepSeekApiBaseUrlHint": {
+    "message": "留空则使用官方 DeepSeek 地址 https://api.deepseek.com/v1。这里填写 Chat Completions API 的基础地址，不要填写完整 /chat/completions 接口地址。"
+  },
   "emptyApiBaseUrlHint": {
     "message": "留空则使用官方 Gemini 地址"
   },
@@ -83,7 +134,7 @@
     "message": "地址格式错误，请输入以 http:// 或 https:// 开头的地址"
   },
   "openAiEndpointPathNotSupported": {
-    "message": "这里只能填写 OpenAI 基础地址，不能填写完整接口地址，例如 /responses 或 /chat/completions"
+    "message": "这里只能填写 API 基础地址，不能填写完整接口地址，例如 /responses 或 /chat/completions"
   },
   "httpsPageCannotUseHttpApiBaseUrl": {
     "message": "B站页面是 HTTPS，不能直连 HTTP 的 AI 地址。请改用 HTTPS 地址，或通过支持 HTTPS 的反向代理转发到该接口。"
@@ -93,6 +144,39 @@
   },
   "save": {
     "message": "保存"
+  },
+  "dataManagement": {
+    "message": "导入与导出"
+  },
+  "backupDescription": {
+    "message": "完整备份会同时保存基本配置、AI 配置和白名单。"
+  },
+  "exportBackup": {
+    "message": "导出完整备份"
+  },
+  "importBackup": {
+    "message": "导入完整备份"
+  },
+  "exportConfig": {
+    "message": "导出配置"
+  },
+  "importConfig": {
+    "message": "导入配置"
+  },
+  "exportWhitelist": {
+    "message": "导出白名单"
+  },
+  "importWhitelist": {
+    "message": "导入白名单"
+  },
+  "configExportContainsApiKey": {
+    "message": "配置导出文件包含 API 密钥，请妥善保管，不要发送给他人。"
+  },
+  "importSuccess": {
+    "message": "导入成功，刷新视频页后生效"
+  },
+  "importFailed": {
+    "message": "导入失败：文件不是有效的本扩展备份文件"
   },
   "deepseek": {
     "message": "DeepSeek"
@@ -139,6 +223,15 @@
   "aiServiceFailed": {
     "message": "无法连接到 AI 服务，请检查网络连接"
   },
+  "aiServiceInvalidModel": {
+    "message": "模型名无效，请填写当前供应商支持的官方模型 ID。"
+  },
+  "aiServiceModelNotFound": {
+    "message": "当前模型不存在或该接口不可用，请确认模型 ID 与供应商配置是否正确。"
+  },
+  "aiServiceStructuredOutputUnsupported": {
+    "message": "当前模型或接口不支持结构化输出，请检查模型能力，或改用兼容模型重试。"
+  },
   "aiServiceAuthFailed": {
     "message": "AI 服务返回 401 未授权。请检查弹窗中的 API 密钥是否就是 CPA 代理令牌，并确认服务端接受 Authorization: Bearer。"
   },
@@ -174,6 +267,12 @@
   },
   "notLoginYet": {
     "message": "未登录，请先登录"
+  },
+  "aiProviderModelMismatchHint": {
+    "message": "当前提供商与模型名前缀看起来不匹配，请再确认。"
+  },
+  "geminiOfficialModelIdHint": {
+    "message": "Gemma 官方模型 ID 建议填写为 $1。"
   },
   "sourceCode": {
     "message": "源代码"

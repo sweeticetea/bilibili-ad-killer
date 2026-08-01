@@ -10,6 +10,45 @@
   "configTab": {
     "message": "Config"
   },
+  "whitelistTab": {
+    "message": "Whitelist"
+  },
+  "whitelistDescription": {
+    "message": "Videos from whitelisted UPs are not identified or skipped automatically. Use the Skip button beside the video title to run it for the current video."
+  },
+  "upId": {
+    "message": "UP ID"
+  },
+  "enterUpId": {
+    "message": "Enter a UP ID"
+  },
+  "add": {
+    "message": "Add"
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "emptyWhitelist": {
+    "message": "No whitelisted UPs yet"
+  },
+  "whitelistAll": {
+    "message": "All"
+  },
+  "whitelistModalTitle": {
+    "message": "Whitelisted UPs"
+  },
+  "loading": {
+    "message": "Loading name…"
+  },
+  "upNameLoadFailed": {
+    "message": "Name unavailable"
+  },
+  "openSpace": {
+    "message": "Profile"
+  },
+  "invalidUpId": {
+    "message": "The UP ID must contain digits only"
+  },
   "basicConfig": {
     "message": "Basic Config"
   },
@@ -36,6 +75,12 @@
   },
   "ignoreVideoMoreThan30Minutes": {
     "message": "Ignore videos more than 30 minutes"
+  },
+  "ignoreVideoMoreThanMinutes": {
+    "message": "Ignore videos longer than (minutes)"
+  },
+  "ignoreVideoMoreThanMinutesDescription": {
+    "message": "Enter 0 or leave empty to process videos of any length"
   },
   "aiModel": {
     "message": "AI Model"
@@ -76,6 +121,12 @@
   "openAiApiBaseUrlHint": {
     "message": "Enter the base URL for the OpenAI Responses API. Leave it empty to use the official endpoint. For example: https://api.openai.com/v1 or https://your-proxy.example.com/v1. Do not enter a full endpoint path such as /responses."
   },
+  "enterDeepSeekApiBaseUrl": {
+    "message": "Enter your DeepSeek base URL"
+  },
+  "deepSeekApiBaseUrlHint": {
+    "message": "Leave empty to use the official DeepSeek endpoint: https://api.deepseek.com/v1. Enter the base URL for the Chat Completions API, not a full /chat/completions endpoint path."
+  },
   "emptyApiBaseUrlHint": {
     "message": "Leave empty to use the official Gemini endpoint"
   },
@@ -83,7 +134,7 @@
     "message": "Invalid URL format. Use an address starting with http:// or https://"
   },
   "openAiEndpointPathNotSupported": {
-    "message": "Enter only the OpenAI base URL, not a full endpoint path such as /responses or /chat/completions."
+    "message": "Enter only the API base URL, not a full endpoint path such as /responses or /chat/completions."
   },
   "httpsPageCannotUseHttpApiBaseUrl": {
     "message": "The Bilibili page is HTTPS, so it cannot call an HTTP AI endpoint directly. Use an HTTPS endpoint or place an HTTPS reverse proxy in front of it."
@@ -93,6 +144,39 @@
   },
   "save": {
     "message": "Save"
+  },
+  "dataManagement": {
+    "message": "Import and Export"
+  },
+  "backupDescription": {
+    "message": "A full backup includes basic settings, AI settings, and the whitelist."
+  },
+  "exportBackup": {
+    "message": "Export Full Backup"
+  },
+  "importBackup": {
+    "message": "Import Full Backup"
+  },
+  "exportConfig": {
+    "message": "Export Config"
+  },
+  "importConfig": {
+    "message": "Import Config"
+  },
+  "exportWhitelist": {
+    "message": "Export Whitelist"
+  },
+  "importWhitelist": {
+    "message": "Import Whitelist"
+  },
+  "configExportContainsApiKey": {
+    "message": "The exported configuration contains your API key. Keep the file private."
+  },
+  "importSuccess": {
+    "message": "Imported successfully. Refresh the video page to apply the changes."
+  },
+  "importFailed": {
+    "message": "Import failed: this is not a valid backup file for this extension."
   },
   "deepseek": {
     "message": "DeepSeek"
@@ -139,6 +223,15 @@
   "aiServiceFailed": {
     "message": "Failed to reach AI service. Please check your network connection."
   },
+  "aiServiceInvalidModel": {
+    "message": "The model name is invalid. Use an official model ID supported by the selected provider."
+  },
+  "aiServiceModelNotFound": {
+    "message": "The selected model does not exist or is unavailable on this endpoint. Verify the model ID and provider settings."
+  },
+  "aiServiceStructuredOutputUnsupported": {
+    "message": "This model or endpoint does not support structured output. Check model capabilities or retry with a compatible model."
+  },
   "aiServiceAuthFailed": {
     "message": "The AI service returned 401 Unauthorized. Check whether the API key in the popup is the CPA proxy token and whether the server accepts Authorization: Bearer."
   },
@@ -174,6 +267,12 @@
   },
   "notLoginYet": {
     "message": "Not login yet. Please login first."
+  },
+  "aiProviderModelMismatchHint": {
+    "message": "The current provider and model prefix do not look like a match. Please double-check them."
+  },
+  "geminiOfficialModelIdHint": {
+    "message": "Use the official Gemma model ID: $1."
   },
   "sourceCode": {
     "message": "Source Code"
